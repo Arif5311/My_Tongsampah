@@ -1,0 +1,1120 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tong Sampah Pintar</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Fraunces:ital,wght@0,300;0,600;0,700;1,300&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js">
+// ═══════════════════════════════════════════
+// PUSH NOTIFICATION BROWSER
+// ═══════════════════════════════════════════
+
+// Status tracking notifikasi
+let notifGranted = false;
+let lastNotifTime = 0;
+const NOTIF_COOLDOWN = 60000; // minimal 1 menit antar notifikasi
+const NOTIF_CAP_THRESHOLD = 80; // kirim notif jika kapasitas >= 80%
+
+// Cek status izin notifikasi saat halaman dimuat
+function cekStatusNotifikasi() {
+  const bar = document.getElementById('notifBar');
+  if (!('Notification' in window)) {
+    // Browser tidak support notifikasi
+    if (bar) bar.classList.add('hidden');
+    return;
+  }
+
+  if (Notification.permission === 'granted') {
+    notifGranted = true;
+    if (bar) bar.classList.add('hidden');
+  } else if (Notification.permission === 'denied') {
+    // User sudah tolak sebelumnya - sembunyikan bar
+    notifGranted = false;
+    if (bar) bar.classList.add('hidden');
+  }
+  // Jika 'default' (belum pernah diminta) → tampilkan bar
+}
+
+// Minta izin notifikasi dari user
+async function mintaIzinNotifikasi() {
+  if (!('Notification' in window)) {
+    showToast('⚠️ Browser kamu tidak mendukung notifikasi', true);
+    return;
+  }
+
+  const permission = await Notification.requestPermission();
+
+  if (permission === 'granted') {
+    notifGranted = true;
+    document.getElementById('notifBar').classList.add('hidden');
+    showToast('🔔 Notifikasi berhasil diaktifkan!');
+    // Kirim notifikasi test
+    kirimNotifikasi(
+      '✅ Notifikasi Aktif!',
+      'Kamu akan mendapat peringatan saat tong sampah hampir penuh.',
+      '♻️'
+    );
+  } else if (permission === 'denied') {
+    document.getElementById('notifBar').classList.add('hidden');
+    showToast('🔕 Izin notifikasi ditolak. Kamu bisa mengaktifkan ulang melalui pengaturan browser.', true);
+  }
+}
+
+// Sembunyikan notif bar (nanti saja)
+function tutupNotifBar() {
+  document.getElementById('notifBar').classList.add('hidden');
+  showToast('💡 Kamu bisa aktifkan notifikasi kapan saja melalui ikon 🔔 di header');
+}
+
+// Kirim browser notification
+function kirimNotifikasi(judul, pesan, icon = '🗑️') {
+  if (!notifGranted || Notification.permission !== 'granted') return;
+
+  // Cek cooldown agar tidak spam notifikasi
+  const now = Date.now();
+  if (now - lastNotifTime < NOTIF_COOLDOWN) return;
+  lastNotifTime = now;
+
+  const notif = new Notification(judul, {
+    body: pesan,
+    icon: 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>' + icon + '</text></svg>',
+    badge: 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🗑️</text></svg>',
+    tag: 'tong-sampah-' + (activeDevice ? activeDevice.id : 'default'),
+    requireInteraction: true, // notifikasi tidak hilang otomatis
+  });
+
+  notif.onclick = function() {
+    window.focus();
+    notif.close();
+  };
+
+  // Auto close setelah 10 detik jika tidak ada interaksi
+  setTimeout(() => notif.close(), 10000);
+}
+
+// Cek kondisi dan kirim notifikasi jika perlu
+function cekDanKirimNotifikasi(cap, err, deviceName) {
+  if (!notifGranted) return;
+
+  const name = deviceName || (activeDevice ? activeDevice.name : 'Tong Sampah');
+
+  // Notifikasi tong hampir penuh (>= 80%)
+  if (cap >= 100) {
+    kirimNotifikasi(
+      '🔴 Tong Sampah PENUH!',
+      name + ' sudah penuh (100%). Segera kosongkan!',
+      '🔴'
+    );
+  } else if (cap >= NOTIF_CAP_THRESHOLD) {
+    kirimNotifikasi(
+      '🟡 Tong Sampah Hampir Penuh',
+      name + ' sudah terisi ' + cap + '%. Segera dijadwalkan untuk dikosongkan.',
+      '⚠️'
+    );
+  }
+
+  // Notifikasi error sistem
+  if (err && err.includes('ERROR')) {
+    kirimNotifikasi(
+      '⚠️ Peringatan Sistem!',
+      name + ': ' + err,
+      '⚠️'
+    );
+  }
+}
+
+
+</script>
+<style>
+  :root {
+    --green-deep:   #1a3a2a;
+    --green-mid:    #2d6a4f;
+    --green-bright: #52b788;
+    --green-light:  #b7e4c7;
+    --green-pale:   #d8f3dc;
+    --cream:        #f8f6f0;
+    --cream-dark:   #ede9df;
+    --text-dark:    #1a2e1f;
+    --text-mid:     #3d5a45;
+    --text-light:   #6b8f72;
+    --warning:      #e76f51;
+    --warning-pale: #fde8e1;
+    --white:        #ffffff;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'DM Sans',sans-serif; background:var(--cream); color:var(--text-dark); min-height:100vh; }
+
+  /* HEADER */
+  header {
+    background:var(--green-deep); padding:0 40px;
+    display:flex; align-items:center; justify-content:space-between;
+    height:72px; position:sticky; top:0; z-index:100;
+    box-shadow:0 2px 20px rgba(26,58,42,0.3);
+  }
+  .logo { display:flex; align-items:center; gap:12px; }
+  .logo-icon { width:38px; height:38px; background:var(--green-bright); border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:20px; }
+  .logo-text { font-family:'Fraunces',serif; font-size:20px; color:var(--white); font-weight:600; }
+  .logo-sub { font-size:11px; color:var(--green-light); font-weight:300; letter-spacing:0.5px; }
+  .header-right { display:flex; align-items:center; gap:16px; }
+  .device-badge {
+    display:flex; align-items:center; gap:8px; font-size:12px; color:var(--green-light);
+    background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.15);
+    border-radius:99px; padding:6px 14px 6px 12px; cursor:pointer; transition:0.2s;
+  }
+  .device-badge:hover { background:rgba(255,255,255,0.14); }
+  .device-badge .dname { font-weight:500; color:var(--white); }
+  .device-badge .switch-icon { font-size:13px; opacity:0.8; }
+  .conn-badge { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--green-light); font-family:'DM Mono',monospace; }
+  .conn-dot { width:8px; height:8px; border-radius:50%; background:#666; transition:background 0.3s; }
+  .conn-dot.online  { background:var(--green-bright); box-shadow:0 0 6px var(--green-bright); animation:blink 2s infinite; }
+  .conn-dot.offline { background:var(--warning); box-shadow:0 0 6px var(--warning); animation:none; }
+  .conn-dot.connecting { background:#f4a261; animation:blink 0.8s infinite; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.4} }
+  .last-update { font-size:11px; color:var(--text-light); font-family:'DM Mono',monospace; }
+
+  /* MAIN */
+  main { max-width:1100px; margin:0 auto; padding:32px 24px 60px; }
+
+  /* CONFIG BAR */
+  .config-bar {
+    background:var(--green-deep); border-radius:14px;
+    padding:18px 22px; display:flex; align-items:center;
+    gap:12px; margin-bottom:28px; flex-wrap:wrap;
+  }
+  .config-bar label { font-size:12px; color:var(--green-light); font-family:'DM Mono',monospace; white-space:nowrap; }
+  .config-bar input {
+    flex:1; min-width:240px;
+    background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.15);
+    border-radius:8px; padding:8px 12px; color:var(--white);
+    font-family:'DM Mono',monospace; font-size:12px; outline:none;
+  }
+  .config-bar input:focus { border-color:var(--green-bright); }
+  .config-bar input::placeholder { color:rgba(255,255,255,0.3); }
+  .btn { padding:8px 18px; border-radius:8px; font-size:13px; font-weight:500; cursor:pointer; border:none; font-family:'DM Sans',sans-serif; transition:0.2s; white-space:nowrap; }
+  .btn-primary { background:var(--green-bright); color:var(--green-deep); }
+  .btn-primary:hover { background:var(--green-light); }
+  .btn-outline { background:transparent; color:var(--green-light); border:1px solid rgba(255,255,255,0.2); }
+  .btn-outline:hover { background:rgba(255,255,255,0.08); }
+  .btn-danger { background:#c1440e; color:white; }
+
+  /* SECTION LABEL */
+  .section-label {
+    font-family:'DM Mono',monospace; font-size:11px; color:var(--green-mid);
+    letter-spacing:2px; text-transform:uppercase; margin-bottom:14px;
+    display:flex; align-items:center; gap:8px;
+  }
+  .section-label::after { content:''; flex:1; height:1px; background:var(--green-light); opacity:0.4; }
+
+  /* CARDS */
+  .cards-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-bottom:28px; }
+  .card {
+    background:var(--white); border-radius:16px; padding:22px 20px;
+    border:1px solid var(--cream-dark); position:relative; overflow:hidden;
+    transition:transform 0.2s, box-shadow 0.2s;
+  }
+  .card:hover { transform:translateY(-2px); box-shadow:0 8px 24px rgba(26,58,42,0.08); }
+  .card::before { content:''; position:absolute; top:0; left:0; right:0; height:3px; background:var(--green-bright); border-radius:16px 16px 0 0; transition:background 0.3s; }
+  .card.warn-card::before { background:var(--warning); }
+  .card-icon { font-size:26px; margin-bottom:10px; display:block; }
+  .card-label { font-size:11px; color:var(--text-light); font-family:'DM Mono',monospace; letter-spacing:0.5px; text-transform:uppercase; margin-bottom:6px; }
+  .card-value { font-family:'Fraunces',serif; font-size:32px; font-weight:700; color:var(--text-dark); line-height:1; }
+  .card-value.sm { font-size:15px; font-weight:600; margin-top:6px; line-height:1.3; }
+  .card-value.ok { color:var(--green-mid); }
+  .card-value.warn { color:var(--warning); }
+  .card-value.dim { color:#aaa; }
+  .card-sub { font-size:11px; color:var(--text-light); margin-top:6px; line-height:1.4; }
+
+  /* CAPACITY BAR */
+  .cap-bar-wrap { margin-top:10px; background:var(--cream-dark); border-radius:99px; height:7px; overflow:hidden; }
+  .cap-bar-fill { height:100%; border-radius:99px; background:linear-gradient(90deg,var(--green-bright),var(--green-mid)); transition:width 1s cubic-bezier(.4,0,.2,1), background 0.5s; width:0%; }
+  .cap-bar-fill.danger { background:linear-gradient(90deg,#e76f51,#c1440e); }
+  .cap-bar-fill.medium { background:linear-gradient(90deg,#f4a261,#e76f51); }
+
+  /* SWITCH */
+  .switch-wrap { display:flex; align-items:center; justify-content:space-between; margin-top:14px; }
+  .switch-label-txt { font-size:14px; font-weight:600; color:var(--text-mid); }
+  .toggle { position:relative; width:54px; height:28px; cursor:pointer; }
+  .toggle input { opacity:0; width:0; height:0; }
+  .slider { position:absolute; inset:0; background:var(--cream-dark); border-radius:99px; transition:0.3s; border:1.5px solid var(--green-light); }
+  .slider::before { content:''; position:absolute; width:20px; height:20px; left:3px; top:50%; transform:translateY(-50%); background:var(--white); border-radius:50%; transition:0.3s; box-shadow:0 1px 4px rgba(0,0,0,0.15); }
+  input:checked + .slider { background:var(--green-bright); border-color:var(--green-bright); }
+  input:checked + .slider::before { transform:translate(26px,-50%); }
+
+  /* BOTTOM GRID */
+  .bottom-grid { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+  .panel { background:var(--white); border-radius:16px; padding:24px; border:1px solid var(--cream-dark); }
+  .panel-title { font-family:'Fraunces',serif; font-size:16px; font-weight:600; color:var(--text-dark); margin-bottom:2px; }
+  .panel-sub { font-size:11px; color:var(--text-light); margin-bottom:18px; font-family:'DM Mono',monospace; }
+  .chart-wrap { position:relative; height:240px; }
+
+  /* TABLE */
+  .log-table-wrap { overflow-x:auto; max-height:280px; overflow-y:auto; border-radius:8px; border:1px solid var(--cream-dark); }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  thead th { font-family:'DM Mono',monospace; font-size:10px; letter-spacing:1px; text-transform:uppercase; color:var(--text-light); padding:8px 12px; border-bottom:1px solid var(--cream-dark); text-align:left; position:sticky; top:0; background:var(--white); }
+  tbody td { padding:9px 12px; border-bottom:1px solid var(--cream-dark); color:var(--text-mid); font-family:'DM Mono',monospace; font-size:11px; }
+  tbody tr:last-child td { border-bottom:none; }
+  tbody tr:hover td { background:var(--cream); }
+  .pill { display:inline-block; padding:2px 8px; border-radius:99px; font-size:10px; font-weight:500; font-family:'DM Sans',sans-serif; }
+  .pill.green { background:var(--green-pale); color:var(--green-mid); }
+  .pill.warn  { background:var(--warning-pale); color:var(--warning); }
+  .empty-state { text-align:center; padding:40px 20px; color:var(--text-light); font-size:13px; }
+  .empty-state span { font-size:32px; display:block; margin-bottom:8px; }
+
+  /* LOADING SKELETON */
+  .skeleton { background:linear-gradient(90deg,var(--cream-dark) 25%,#f0ece2 50%,var(--cream-dark) 75%); background-size:200% 100%; animation:shimmer 1.5s infinite; border-radius:6px; color:transparent!important; }
+  @keyframes shimmer { 0%{background-position:200% 0} 100%{background-position:-200% 0} }
+
+  /* ERROR BANNER */
+  .error-banner { background:var(--warning-pale); border:1px solid #f4a261; border-radius:10px; padding:12px 16px; font-size:12px; color:#7d3319; margin-bottom:16px; display:none; align-items:center; gap:8px; }
+  .error-banner.show { display:flex; }
+
+  /* TOAST */
+  .toast { position:fixed; bottom:24px; right:24px; background:var(--green-deep); color:var(--white); padding:12px 18px; border-radius:10px; font-size:13px; z-index:999; transform:translateY(80px); opacity:0; transition:0.3s; border-left:3px solid var(--green-bright); max-width:300px; }
+  .toast.show { transform:translateY(0); opacity:1; }
+  .toast.error { border-left-color:var(--warning); }
+
+  /* ───────────────────────────────────── */
+  /* DEVICE SELECTOR SCREEN                 */
+  /* ───────────────────────────────────── */
+  #selectorScreen { min-height:100vh; display:flex; align-items:flex-start; justify-content:center; padding:60px 24px; }
+  .selector-wrap { width:100%; max-width:640px; }
+  .selector-head { text-align:center; margin-bottom:32px; }
+  .selector-head .sel-icon { width:56px; height:56px; background:var(--green-deep); border-radius:16px; display:flex; align-items:center; justify-content:center; font-size:28px; margin:0 auto 16px; }
+  .selector-head h1 { font-family:'Fraunces',serif; font-size:26px; font-weight:700; color:var(--text-dark); margin-bottom:6px; }
+  .selector-head p { font-size:13px; color:var(--text-light); }
+
+  .device-list { display:flex; flex-direction:column; gap:12px; margin-bottom:20px; }
+  .device-item {
+    background:var(--white); border:1.5px solid var(--cream-dark); border-radius:14px;
+    padding:16px 18px; display:flex; align-items:center; gap:14px;
+    cursor:pointer; transition:0.2s;
+  }
+  .device-item:hover { border-color:var(--green-bright); box-shadow:0 6px 18px rgba(26,58,42,0.08); transform:translateY(-1px); }
+  .device-item .d-icon {
+    width:42px; height:42px; flex-shrink:0; background:var(--green-pale); border-radius:10px;
+    display:flex; align-items:center; justify-content:center; font-size:20px;
+  }
+  .device-item .d-info { flex:1; min-width:0; }
+  .device-item .d-name { font-size:15px; font-weight:600; color:var(--text-dark); margin-bottom:2px; }
+  .device-item .d-token { font-size:11px; color:var(--text-light); font-family:'DM Mono',monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .device-item .d-actions { display:flex; gap:6px; flex-shrink:0; }
+  .d-actions button {
+    width:32px; height:32px; border-radius:8px; border:1px solid var(--cream-dark);
+    background:var(--cream); cursor:pointer; font-size:14px; display:flex;
+    align-items:center; justify-content:center; transition:0.2s;
+  }
+  .d-actions button:hover { background:var(--cream-dark); }
+  .d-actions .del-btn:hover { background:var(--warning-pale); border-color:var(--warning); }
+
+  .empty-devices { text-align:center; padding:48px 20px; color:var(--text-light); border:1.5px dashed var(--cream-dark); border-radius:14px; margin-bottom:20px; }
+  .empty-devices span { font-size:36px; display:block; margin-bottom:10px; }
+  .empty-devices p { font-size:13px; }
+
+  .btn-add-device {
+    width:100%; padding:14px; border-radius:14px; border:1.5px dashed var(--green-bright);
+    background:var(--green-pale); color:var(--green-mid); font-weight:600; font-size:13px;
+    cursor:pointer; transition:0.2s; font-family:'DM Sans',sans-serif;
+  }
+  .btn-add-device:hover { background:var(--green-light); }
+
+  /* MODAL */
+  .modal-overlay {
+    position:fixed; inset:0; background:rgba(26,46,31,0.55); display:none;
+    align-items:center; justify-content:center; z-index:1000; padding:20px;
+  }
+  .modal-overlay.show { display:flex; }
+  .modal-box { background:var(--white); border-radius:18px; padding:28px; width:100%; max-width:420px; box-shadow:0 20px 60px rgba(0,0,0,0.25); }
+  .modal-box h3 { font-family:'Fraunces',serif; font-size:19px; color:var(--text-dark); margin-bottom:4px; }
+  .modal-box .modal-sub { font-size:12px; color:var(--text-light); margin-bottom:20px; }
+  .form-group { margin-bottom:16px; }
+  .form-group label { display:block; font-size:11px; font-family:'DM Mono',monospace; color:var(--text-mid); margin-bottom:6px; letter-spacing:0.5px; text-transform:uppercase; }
+  .form-group input {
+    width:100%; padding:10px 12px; border:1.5px solid var(--cream-dark); border-radius:10px;
+    font-size:13px; font-family:'DM Sans',sans-serif; outline:none; transition:0.2s; color:var(--text-dark);
+  }
+  .form-group input:focus { border-color:var(--green-bright); }
+  .form-group input[type="text"]#deviceTokenInput, .form-group input#deviceTokenInput { font-family:'DM Mono',monospace; font-size:12px; }
+  .modal-actions { display:flex; gap:10px; margin-top:8px; }
+  .modal-actions .btn { flex:1; padding:11px; }
+  .btn-cancel { background:var(--cream-dark); color:var(--text-mid); }
+  .btn-cancel:hover { background:#e2ddd0; }
+
+  /* DASHBOARD SCREEN visibility */
+  #dashboardScreen { display:none; }
+
+  /* RESPONSIVE */
+  @media (max-width:768px) {
+    header { padding:0 16px; }
+    main { padding:20px 16px 40px; }
+    .cards-grid { grid-template-columns:repeat(2,1fr); }
+    .bottom-grid { grid-template-columns:1fr; }
+    .device-badge .dname { display:none; }
+    #selectorScreen { padding:32px 16px; }
+  }
+
+  footer { text-align:center; padding:24px; font-size:11px; color:var(--text-light); font-family:'DM Mono',monospace; border-top:1px solid var(--cream-dark); margin-top:40px; }
+
+  /* NOTIFIKASI PERMISSION */
+  .notif-bar {
+    background: linear-gradient(135deg, #1a3a2a, #2d6a4f);
+    border: 1px solid var(--green-bright);
+    border-radius: 12px; padding: 14px 20px;
+    display: flex; align-items: center; gap: 12px;
+    margin-bottom: 20px; flex-wrap: wrap;
+  }
+  .notif-bar.hidden { display: none; }
+  .notif-bar .notif-icon { font-size: 22px; }
+  .notif-bar .notif-text { flex: 1; }
+  .notif-bar .notif-title { font-size: 13px; font-weight: 600; color: var(--white); }
+  .notif-bar .notif-sub { font-size: 11px; color: var(--green-light); margin-top: 2px; }
+  .btn-notif-allow { background: var(--green-bright); color: var(--green-deep); font-weight: 600; font-size: 12px; padding: 8px 16px; border-radius: 8px; border: none; cursor: pointer; white-space: nowrap; }
+  .btn-notif-allow:hover { background: var(--green-light); }
+  .btn-notif-deny { background: transparent; color: var(--green-light); font-size: 12px; padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2); cursor: pointer; white-space: nowrap; }
+  .btn-notif-deny:hover { background: rgba(255,255,255,0.08); }
+  .notif-status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--green-light); font-family: 'DM Mono', monospace; }
+  .notif-status .dot-granted { color: var(--green-bright); }
+  .notif-status .dot-denied { color: var(--warning); }
+
+</style>
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════ -->
+<!-- SCREEN 1 — PILIH TONG SAMPAH             -->
+<!-- ═══════════════════════════════════════ -->
+<div id="selectorScreen">
+  <div class="selector-wrap">
+    <div class="selector-head">
+      <div class="sel-icon">🗑️</div>
+      <h1>Pilih Tong Sampah</h1>
+      <p>Pilih perangkat yang ingin dipantau & dikontrol</p>
+    </div>
+
+    <div class="device-list" id="deviceList"></div>
+    <div class="empty-devices" id="emptyDevices" style="display:none;">
+      <span>📭</span>
+      <p>Belum ada tong sampah tersimpan.<br>Tambahkan perangkat pertamamu di bawah.</p>
+    </div>
+
+    <button class="btn-add-device" onclick="openDeviceModal()">➕ Tambah Tong Sampah Baru</button>
+  </div>
+</div>
+
+<!-- MODAL TAMBAH / EDIT DEVICE -->
+<div class="modal-overlay" id="deviceModal">
+  <div class="modal-box">
+    <h3 id="modalTitle">Tambah Tong Sampah</h3>
+    <div class="modal-sub">Masukkan nama dan Auth Token Blynk untuk perangkat ini</div>
+    <div class="form-group">
+      <label>Nama Tong Sampah</label>
+      <input type="text" id="deviceNameInput" placeholder="Contoh: Tong Sampah Lobi" />
+    </div>
+    <div class="form-group">
+      <label>Auth Token Blynk</label>
+      <input type="text" id="deviceTokenInput" placeholder="Paste Auth Token Blynk di sini..." />
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-cancel" onclick="closeDeviceModal()">Batal</button>
+      <button class="btn btn-primary" onclick="saveDevice()">💾 Simpan</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════ -->
+<!-- SCREEN 2 — DASHBOARD MONITORING          -->
+<!-- ═══════════════════════════════════════ -->
+<div id="dashboardScreen">
+
+<header>
+  <div class="logo">
+    <div class="logo-icon">🗑️</div>
+    <div>
+      <div class="logo-text">Tong Sampah Pintar</div>
+      <div class="logo-sub">Smart Waste Monitoring System</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="device-badge" onclick="kembaliKeSelector()" title="Ganti tong sampah">
+      <span class="switch-icon">🔁</span>
+      <span class="dname" id="activeDeviceName">—</span>
+    </div>
+    <div class="conn-badge">
+      <div class="conn-dot connecting" id="connDot"></div>
+      <span id="connText">Belum terhubung</span>
+    </div>
+    <div class="last-update" id="lastUpdate">—</div>
+  </div>
+</header>
+
+<main>
+
+  <!-- CONFIG -->
+  
+      <!-- NOTIFIKASI PERMISSION BAR -->
+      <div class="notif-bar" id="notifBar">
+        <span class="notif-icon">🔔</span>
+        <div class="notif-text">
+          <div class="notif-title">Aktifkan Notifikasi Browser</div>
+          <div class="notif-sub">Agar kamu dapat menerima peringatan otomatis saat tong sampah penuh, meskipun tab ini tidak aktif.</div>
+        </div>
+        <button class="btn-notif-allow" onclick="mintaIzinNotifikasi()">Izinkan Notifikasi</button>
+        <button class="btn-notif-deny" onclick="tutupNotifBar()">Nanti Saja</button>
+      </div>
+
+      <div class="config-bar">
+    <label>TONG AKTIF</label>
+    <input type="text" id="activeDeviceLabel" readonly placeholder="Nama tong sampah..." />
+    <button class="btn btn-outline" onclick="kembaliKeSelector()">🔁 Ganti Tong Sampah</button>
+    <button class="btn btn-outline" onclick="exportCSV()">⬇️ Export CSV</button>
+    <button class="btn btn-danger" onclick="clearLog()">🗑️ Hapus Log</button>
+  </div>
+
+  <!-- ERROR BANNER -->
+  <div class="error-banner" id="errBanner">
+    <span>⚠️</span>
+    <span id="errMsg">Gagal mengambil data dari Blynk. Pastikan token benar dan ESP32 menyala.</span>
+  </div>
+
+  <!-- STATUS CARDS -->
+  <div class="section-label">Status Realtime</div>
+  <div class="cards-grid">
+
+    <div class="card" id="cardCap">
+      <span class="card-icon">📊</span>
+      <div class="card-label">Kapasitas Tong</div>
+      <div class="card-value dim" id="valCapacity">—</div>
+      <div class="cap-bar-wrap"><div class="cap-bar-fill" id="capBar"></div></div>
+      <div class="card-sub" id="capDesc">Menunggu data...</div>
+    </div>
+
+    <div class="card" id="cardLid">
+      <span class="card-icon" id="iconLid">🔒</span>
+      <div class="card-label">Status Tutup</div>
+      <div class="card-value sm dim" id="valLid">—</div>
+      <div class="card-sub">Posisi tutup tong saat ini</div>
+    </div>
+
+    <div class="card" id="cardError">
+      <span class="card-icon" id="iconErr">✅</span>
+      <div class="card-label">Status Error</div>
+      <div class="card-value sm dim" id="valError">—</div>
+      <div class="card-sub">Kondisi sistem</div>
+    </div>
+
+    <div class="card">
+      <span class="card-icon">⚡</span>
+      <div class="card-label">Kontrol Sistem</div>
+      <div class="switch-wrap">
+        <span class="switch-label-txt" id="switchLabel">—</span>
+        <label class="toggle">
+          <input type="checkbox" id="systemSwitch" onchange="toggleSistem(this.checked)" disabled>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="card-sub" id="switchSub">Menghubungkan ke perangkat...</div>
+    </div>
+
+  </div>
+
+  <!-- CHART + TABLE -->
+  <div class="section-label">Riwayat & Log</div>
+  <div class="bottom-grid">
+
+    <div class="panel">
+      <div class="panel-title">Grafik Kapasitas</div>
+      <div class="panel-sub" id="chartSub">Menunggu koneksi...</div>
+      <div class="chart-wrap">
+        <canvas id="capChart"></canvas>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">Tabel Log Riwayat</div>
+      <div class="panel-sub">Tersimpan di browser per tong sampah · Max 200 baris</div>
+      <div class="log-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Waktu</th>
+              <th>Kapasitas</th>
+              <th>Tutup</th>
+              <th>Error</th>
+            </tr>
+          </thead>
+          <tbody id="logBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+</main>
+
+<footer>Tong Sampah Pintar &nbsp;·&nbsp; ESP32 + Blynk IoT &nbsp;·&nbsp; Tugas Akhir</footer>
+
+</div><!-- /dashboardScreen -->
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ─────────────────────────────────────────
+// CONFIG GLOBAL
+// ─────────────────────────────────────────
+const BASE = 'https://blynk.cloud/external/api';
+const DEVICES_KEY = 'tongsampah_devices';   // [{id, name, token}]
+const ACTIVE_KEY  = 'tongsampah_active_id'; // id device aktif
+
+let devices       = [];
+let activeDevice  = null;   // {id, name, token}
+let editingId     = null;   // id device yang sedang diedit (null = mode tambah)
+
+let TOKEN      = '';
+let logData    = [];
+let fetchTimer = null;
+let failCount  = 0;
+let isConnected  = false;
+let lastLogTime  = 0;
+let isSwitchBusy = false;
+let chart = null;
+
+// ─────────────────────────────────────────
+// HELPERS STORAGE
+// ─────────────────────────────────────────
+function loadDevices() {
+  devices = JSON.parse(localStorage.getItem(DEVICES_KEY) || '[]');
+}
+function saveDevices() {
+  localStorage.setItem(DEVICES_KEY, JSON.stringify(devices));
+}
+function genId() {
+  return 'dev_' + Date.now() + '_' + Math.random().toString(36).slice(2,7);
+}
+function logKeyFor(id) { return 'log_data_' + id; }
+
+// ─────────────────────────────────────────
+// INIT
+// ─────────────────────────────────────────
+window.onload = () => {
+  loadDevices();
+  renderDeviceList();
+
+  // Coba langsung masuk ke device aktif terakhir, kalau ada
+  const lastActiveId = localStorage.getItem(ACTIVE_KEY);
+  const found = devices.find(d => d.id === lastActiveId);
+  if (found) {
+    masukKeDashboard(found);
+  } else {
+    showSelectorScreen();
+  }
+};
+
+// ═══════════════════════════════════════════
+// SCREEN SWITCHING
+// ═══════════════════════════════════════════
+function showSelectorScreen() {
+  document.getElementById('selectorScreen').style.display = 'flex';
+  document.getElementById('dashboardScreen').style.display = 'none';
+  loadDevices();
+  renderDeviceList();
+}
+
+function showDashboardScreen() {
+  document.getElementById('selectorScreen').style.display = 'none';
+  document.getElementById('dashboardScreen').style.display = 'block';
+}
+
+function kembaliKeSelector() {
+  if (fetchTimer) { clearInterval(fetchTimer); fetchTimer = null; }
+  activeDevice = null;
+  TOKEN = '';
+  localStorage.removeItem(ACTIVE_KEY);
+  showSelectorScreen();
+}
+
+// ═══════════════════════════════════════════
+// DEVICE LIST RENDER
+// ═══════════════════════════════════════════
+function renderDeviceList() {
+  const wrap  = document.getElementById('deviceList');
+  const empty = document.getElementById('emptyDevices');
+
+  if (!devices.length) {
+    wrap.innerHTML = '';
+    empty.style.display = 'block';
+    return;
+  }
+  empty.style.display = 'none';
+
+  wrap.innerHTML = devices.map(d => `
+    <div class="device-item" onclick="pilihDevice('${d.id}')">
+      <div class="d-icon">🗑️</div>
+      <div class="d-info">
+        <div class="d-name">${escapeHtml(d.name)}</div>
+        <div class="d-token">${maskToken(d.token)}</div>
+      </div>
+      <div class="d-actions">
+        <button onclick="event.stopPropagation(); editDevice('${d.id}')" title="Edit">✏️</button>
+        <button class="del-btn" onclick="event.stopPropagation(); hapusDevice('${d.id}')" title="Hapus">🗑️</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function maskToken(token) {
+  if (!token) return '—';
+  if (token.length <= 8) return token;
+  return token.slice(0,4) + '••••••••' + token.slice(-4);
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+// ═══════════════════════════════════════════
+// PILIH DEVICE → MASUK DASHBOARD
+// ═══════════════════════════════════════════
+function pilihDevice(id) {
+  const d = devices.find(x => x.id === id);
+  if (!d) return;
+  masukKeDashboard(d);
+}
+
+function masukKeDashboard(d) {
+  activeDevice = d;
+  TOKEN = d.token;
+  localStorage.setItem(ACTIVE_KEY, d.id);
+
+  // Reset state per device
+  failCount = 0;
+  isConnected = false;
+  lastLogTime = 0;
+  logData = JSON.parse(localStorage.getItem(logKeyFor(d.id)) || '[]');
+
+  document.getElementById('activeDeviceName').textContent  = d.name;
+  document.getElementById('activeDeviceLabel').value       = d.name;
+
+  showDashboardScreen();
+  initChartIfNeeded();
+  resetChartData();
+  renderLog();
+  mulaiMonitoring();
+  cekStatusNotifikasi();
+}
+
+// ═══════════════════════════════════════════
+// MODAL TAMBAH / EDIT DEVICE
+// ═══════════════════════════════════════════
+function openDeviceModal() {
+  editingId = null;
+  document.getElementById('modalTitle').textContent = 'Tambah Tong Sampah';
+  document.getElementById('deviceNameInput').value = '';
+  document.getElementById('deviceTokenInput').value = '';
+  document.getElementById('deviceModal').classList.add('show');
+  setTimeout(() => document.getElementById('deviceNameInput').focus(), 50);
+}
+
+function editDevice(id) {
+  const d = devices.find(x => x.id === id);
+  if (!d) return;
+  editingId = id;
+  document.getElementById('modalTitle').textContent = 'Edit Tong Sampah';
+  document.getElementById('deviceNameInput').value = d.name;
+  document.getElementById('deviceTokenInput').value = d.token;
+  document.getElementById('deviceModal').classList.add('show');
+}
+
+function closeDeviceModal() {
+  document.getElementById('deviceModal').classList.remove('show');
+  editingId = null;
+}
+
+function saveDevice() {
+  const name  = document.getElementById('deviceNameInput').value.trim();
+  const token = document.getElementById('deviceTokenInput').value.trim();
+
+  if (!name)  { showToast('⚠️ Nama tong sampah tidak boleh kosong!', true); return; }
+  if (!token) { showToast('⚠️ Auth Token tidak boleh kosong!', true); return; }
+
+  if (editingId) {
+    const d = devices.find(x => x.id === editingId);
+    if (d) { d.name = name; d.token = token; }
+    showToast('✅ Perangkat berhasil diperbarui');
+  } else {
+    devices.push({ id: genId(), name, token });
+    showToast('✅ Tong sampah baru ditambahkan');
+  }
+
+  saveDevices();
+  renderDeviceList();
+  closeDeviceModal();
+}
+
+function hapusDevice(id) {
+  const d = devices.find(x => x.id === id);
+  if (!d) return;
+  if (!confirm(`Hapus "${d.name}"? Log riwayat perangkat ini juga akan terhapus.`)) return;
+
+  devices = devices.filter(x => x.id !== id);
+  saveDevices();
+  localStorage.removeItem(logKeyFor(id));
+
+  if (activeDevice && activeDevice.id === id) {
+    localStorage.removeItem(ACTIVE_KEY);
+  }
+
+  renderDeviceList();
+  showToast('🗑️ Tong sampah dihapus');
+}
+
+// ═══════════════════════════════════════════
+// CHART SETUP
+// ═══════════════════════════════════════════
+function initChartIfNeeded() {
+  if (chart) return;
+  const ctx = document.getElementById('capChart').getContext('2d');
+  chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [{
+        label: 'Kapasitas (%)',
+        data: [],
+        borderColor: '#52b788',
+        backgroundColor: 'rgba(82,183,136,0.12)',
+        borderWidth: 2.5,
+        pointRadius: 4,
+        pointBackgroundColor: '#52b788',
+        pointBorderColor: '#fff',
+        pointBorderWidth: 1.5,
+        tension: 0.4,
+        fill: true,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 400 },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: { label: ctx => ' ' + ctx.parsed.y + '%' },
+          backgroundColor: '#1a3a2a',
+          titleFont: { family: 'DM Mono' },
+          bodyFont:  { family: 'DM Mono' },
+        }
+      },
+      scales: {
+        y: {
+          min: 0, max: 100,
+          ticks: { callback: v => v+'%', font:{family:'DM Mono',size:10}, color:'#6b8f72' },
+          grid: { color:'rgba(0,0,0,0.05)' }
+        },
+        x: {
+          ticks: { font:{family:'DM Mono',size:9}, color:'#6b8f72', maxTicksLimit:8 },
+          grid: { display:false }
+        }
+      }
+    }
+  });
+}
+
+function resetChartData() {
+  if (!chart) return;
+  chart.data.labels = [];
+  chart.data.datasets[0].data = [];
+  chart.update();
+  document.getElementById('chartSub').textContent = 'Menunggu koneksi...';
+
+  // reset kartu & switch ke kondisi awal saat ganti device
+  document.getElementById('valCapacity').className = 'card-value dim';
+  document.getElementById('valCapacity').textContent = '—';
+  document.getElementById('capBar').style.width = '0%';
+  document.getElementById('capDesc').textContent = 'Menunggu data...';
+  document.getElementById('valLid').className = 'card-value sm dim';
+  document.getElementById('valLid').textContent = '—';
+  document.getElementById('valError').className = 'card-value sm dim';
+  document.getElementById('valError').textContent = '—';
+  document.getElementById('systemSwitch').checked = false;
+  document.getElementById('systemSwitch').disabled = true;
+  document.getElementById('switchLabel').textContent = '—';
+  document.getElementById('switchSub').textContent = 'Menghubungkan ke perangkat...';
+  hideBanner();
+  setConnStatus('connecting');
+}
+
+// ─────────────────────────────────────────
+// MULAI MONITORING
+// ─────────────────────────────────────────
+function mulaiMonitoring() {
+  setConnStatus('connecting');
+  if (fetchTimer) clearInterval(fetchTimer);
+  fetchData();
+  fetchTimer = setInterval(fetchData, 3000); // refresh tiap 3 detik
+}
+
+// ─────────────────────────────────────────
+// FETCH SEMUA DATA DARI BLYNK
+// Blynk HTTP API format: /get?token=XXX&V0
+// ─────────────────────────────────────────
+async function fetchData() {
+  if (!TOKEN) return;
+
+  try {
+    const [v0, v1, v2, v3] = await Promise.all([
+      blynkGet('V0'),
+      blynkGet('V1'),
+      blynkGet('V2'),
+      blynkGet('V3'),
+    ]);
+
+    failCount = 0;
+    setConnStatus('online');
+    hideBanner();
+
+    const swVal  = parseInt(v0)  || 0;
+    const lid    = String(v1)    || 'TERTUTUP';
+    const cap    = parseInt(v2)  || 0;
+    const err    = String(v3)    || 'NORMAL';
+
+    updateUI(swVal, lid, cap, err);
+    tambahLog(cap, lid, err);
+
+  } catch(e) {
+    failCount++;
+    console.error('Fetch gagal:', e.message);
+
+    if (failCount >= 2) {
+      setConnStatus('offline');
+      showBanner('Gagal terhubung ke Blynk. Cek token dan pastikan ESP32 menyala.');
+    }
+  }
+}
+
+// ─────────────────────────────────────────
+// BLYNK GET — Format URL yang benar
+// ─────────────────────────────────────────
+async function blynkGet(pin) {
+  const url = `${BASE}/get?token=${TOKEN}&${pin}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} untuk ${pin}`);
+
+  const raw = await res.text();
+
+  try {
+    const data = JSON.parse(raw);
+    return Array.isArray(data) ? data[0] : data;
+  } catch(e) {
+    return raw.replace(/^"|"$/g, '').trim();
+  }
+}
+
+// ─────────────────────────────────────────
+// BLYNK SET — Kirim perintah ke ESP32
+// ─────────────────────────────────────────
+async function blynkSet(pin, value) {
+  const url = `${BASE}/update?token=${TOKEN}&${pin}=${value}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Gagal set ${pin}`);
+}
+
+// ─────────────────────────────────────────
+// UPDATE SEMUA UI
+// ─────────────────────────────────────────
+function updateUI(sw, lid, cap, err) {
+  const capEl  = document.getElementById('valCapacity');
+  const barEl  = document.getElementById('capBar');
+  const descEl = document.getElementById('capDesc');
+
+  capEl.textContent = cap + '%';
+  capEl.className   = 'card-value' + (cap >= 80 ? ' warn' : ' ok');
+  barEl.style.width = cap + '%';
+  barEl.className   = 'cap-bar-fill' + (cap >= 80 ? ' danger' : cap >= 50 ? ' medium' : '');
+
+  const capMsg = cap >= 100 ? '🔴 Tong PENUH! Segera kosongkan'
+               : cap >= 80  ? '🟡 Hampir penuh'
+               : cap >= 40  ? '🟢 Terisi sebagian'
+               :              '🟢 Masih kosong';
+  descEl.textContent = capMsg;
+
+  const lidEl   = document.getElementById('valLid');
+  const iconLid = document.getElementById('iconLid');
+  const cardLid = document.getElementById('cardLid');
+  lidEl.textContent = lid;
+
+  if (lid === 'TERBUKA') {
+    lidEl.className = 'card-value sm warn';
+    iconLid.textContent = '🔓';
+    cardLid.classList.add('warn-card');
+  } else {
+    lidEl.className = 'card-value sm ok';
+    iconLid.textContent = '🔒';
+    cardLid.classList.remove('warn-card');
+  }
+
+  const errEl   = document.getElementById('valError');
+  const iconErr = document.getElementById('iconErr');
+  const cardErr = document.getElementById('cardError');
+  const isError = err.includes('ERROR');
+  errEl.textContent = isError ? 'ERROR' : 'NORMAL';
+
+  if (isError) {
+    errEl.className = 'card-value sm warn';
+    iconErr.textContent = '⚠️';
+    cardErr.classList.add('warn-card');
+  } else {
+    errEl.className = 'card-value sm ok';
+    iconErr.textContent = '✅';
+    cardErr.classList.remove('warn-card');
+  }
+
+  if (!isSwitchBusy) {
+    const swEl = document.getElementById('systemSwitch');
+    swEl.checked  = sw === 1;
+    swEl.disabled = false;
+    document.getElementById('switchLabel').textContent = sw === 1 ? 'ON' : 'OFF';
+    document.getElementById('switchSub').textContent   = sw === 1
+      ? '✅ Sistem aktif — klik untuk matikan'
+      : '⭕ Sistem mati — klik untuk nyalakan';
+  }
+
+  document.getElementById('lastUpdate').textContent =
+    new Date().toLocaleTimeString('id-ID');
+
+  const label = new Date().toLocaleTimeString('id-ID', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+  chart.data.labels.push(label);
+  chart.data.datasets[0].data.push(cap);
+  if (chart.data.labels.length > 30) {
+    chart.data.labels.shift();
+    chart.data.datasets[0].data.shift();
+  }
+  chart.update();
+  document.getElementById('chartSub').textContent = 'Update tiap 3 detik · ' + chart.data.labels.length + ' titik data';
+  // Cek dan kirim notifikasi jika perlu
+  cekDanKirimNotifikasi(cap, err, activeDevice ? activeDevice.name : 'Tong Sampah');
+}
+
+// ─────────────────────────────────────────
+// TOGGLE ON/OFF
+// ─────────────────────────────────────────
+async function toggleSistem(isOn) {
+  if (!TOKEN) {
+    showToast('⚠️ Belum terhubung ke perangkat!', true);
+    document.getElementById('systemSwitch').checked = !isOn;
+    return;
+  }
+
+  isSwitchBusy = true;
+  document.getElementById('systemSwitch').disabled = true;
+  document.getElementById('switchSub').textContent = 'Mengirim perintah...';
+
+  try {
+    await blynkSet('V0', isOn ? 1 : 0);
+    document.getElementById('switchLabel').textContent = isOn ? 'ON' : 'OFF';
+    document.getElementById('switchSub').textContent   = isOn
+      ? '✅ Sistem aktif — klik untuk matikan'
+      : '⭕ Sistem mati — klik untuk nyalakan';
+    showToast(isOn ? '✅ Sistem berhasil dinyalakan' : '🔴 Sistem berhasil dimatikan');
+  } catch(e) {
+    showToast('❌ Gagal kirim perintah, coba lagi', true);
+    document.getElementById('systemSwitch').checked = !isOn; // rollback
+  } finally {
+    document.getElementById('systemSwitch').disabled = false;
+    isSwitchBusy = false;
+  }
+}
+
+// ─────────────────────────────────────────
+// LOG (per device)
+// ─────────────────────────────────────────
+function tambahLog(cap, lid, err) {
+  const now = Date.now();
+  if (now - lastLogTime < 30000) return; // tiap 30 detik
+  lastLogTime = now;
+
+  logData.unshift({
+    waktu: new Date().toLocaleString('id-ID'),
+    kapasitas: cap,
+    lid: lid,
+    error: err.includes('ERROR') ? 'ERROR' : 'NORMAL'
+  });
+
+  if (logData.length > 200) logData.pop();
+  if (activeDevice) {
+    localStorage.setItem(logKeyFor(activeDevice.id), JSON.stringify(logData));
+  }
+  renderLog();
+}
+
+function renderLog() {
+  const tbody = document.getElementById('logBody');
+  if (!logData.length) {
+    tbody.innerHTML = `<tr><td colspan="4"><div class="empty-state"><span>📋</span>Belum ada log. Data masuk otomatis setelah terhubung.</div></td></tr>`;
+    return;
+  }
+  tbody.innerHTML = logData.map(d => `
+    <tr>
+      <td>${d.waktu}</td>
+      <td><strong>${d.kapasitas}%</strong></td>
+      <td><span class="pill ${d.lid === 'TERBUKA' ? 'warn' : 'green'}">${d.lid}</span></td>
+      <td><span class="pill ${d.error === 'ERROR' ? 'warn' : 'green'}">${d.error}</span></td>
+    </tr>`).join('');
+}
+
+function clearLog() {
+  if (!confirm('Hapus semua log riwayat untuk tong sampah ini?')) return;
+  logData = [];
+  if (activeDevice) localStorage.removeItem(logKeyFor(activeDevice.id));
+  renderLog();
+  showToast('🗑️ Log dihapus');
+}
+
+function exportCSV() {
+  if (!logData.length) { showToast('⚠️ Tidak ada data untuk diekspor', true); return; }
+  const header = 'Waktu,Kapasitas (%),Status Tutup,Status Error\n';
+  const rows   = logData.map(d => `"${d.waktu}",${d.kapasitas},"${d.lid}","${d.error}"`).join('\n');
+  const blob   = new Blob([header + rows], { type: 'text/csv' });
+  const a      = document.createElement('a');
+  a.href       = URL.createObjectURL(blob);
+  const namaFile = activeDevice ? activeDevice.name.replace(/[^a-z0-9]+/gi,'_') : 'tong_sampah';
+  a.download   = 'log_' + namaFile + '_' + new Date().toLocaleDateString('id-ID').replaceAll('/','') + '.csv';
+  a.click();
+  showToast('⬇️ File CSV berhasil diunduh!');
+}
+
+// ─────────────────────────────────────────
+// STATUS INDICATOR
+// ─────────────────────────────────────────
+function setConnStatus(status) {
+  const dot  = document.getElementById('connDot');
+  const text = document.getElementById('connText');
+  dot.className = 'conn-dot ' + status;
+  text.textContent = status === 'online' ? 'Online' : status === 'offline' ? 'Offline' : 'Menghubungkan...';
+  isConnected = status === 'online';
+}
+
+function showBanner(msg) {
+  document.getElementById('errMsg').textContent = msg;
+  document.getElementById('errBanner').classList.add('show');
+}
+
+function hideBanner() {
+  document.getElementById('errBanner').classList.remove('show');
+}
+
+// ─────────────────────────────────────────
+// TOAST
+// ─────────────────────────────────────────
+let toastTimer;
+function showToast(msg, isError = false) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (isError ? ' error' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+}
+</script>
+</body>
+</html>
