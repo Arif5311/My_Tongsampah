@@ -327,7 +327,7 @@
 <main>
 
   <!-- CONFIG -->
-  
+
       <!-- NOTIFIKASI PERMISSION BAR -->
       <div class="notif-bar" id="notifBar">
         <span class="notif-icon">🔔</span>
@@ -435,9 +435,9 @@
 <div class="toast" id="toast"></div>
 
 <script>
-// ─────────────────────────────────────────
+// ═══════════════════════════════════════════
 // CONFIG GLOBAL
-// ─────────────────────────────────────────
+// ═══════════════════════════════════════════
 const BASE = 'https://blynk.cloud/external/api';
 const DEVICES_KEY = 'tongsampah_devices';   // [{id, name, token}]
 const ACTIVE_KEY  = 'tongsampah_active_id'; // id device aktif
@@ -454,6 +454,89 @@ let isConnected  = false;
 let lastLogTime  = 0;
 let isSwitchBusy = false;
 let chart = null;
+
+// ─────────────────────────────────────────
+// NOTIFIKASI BROWSER (didefinisikan di atas
+// supaya fungsi ini sudah siap dipakai oleh
+// kode dashboard di bawah)
+// ─────────────────────────────────────────
+let notifGranted = false;
+let lastNotifTime = 0;
+const NOTIF_COOLDOWN = 60000;
+const NOTIF_CAP_THRESHOLD = 80;
+
+function cekStatusNotifikasi() {
+  const bar = document.getElementById('notifBar');
+  if (!('Notification' in window)) {
+    if (bar) bar.classList.add('hidden');
+    return;
+  }
+  if (Notification.permission === 'granted') {
+    notifGranted = true;
+    if (bar) bar.classList.add('hidden');
+  } else if (Notification.permission === 'denied') {
+    notifGranted = false;
+    if (bar) bar.classList.add('hidden');
+  }
+}
+
+async function mintaIzinNotifikasi() {
+  if (!('Notification' in window)) {
+    alert('Browser kamu tidak mendukung notifikasi');
+    return;
+  }
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission === 'granted') {
+      notifGranted = true;
+      document.getElementById('notifBar').classList.add('hidden');
+      new Notification('✅ Notifikasi Aktif!', {
+        body: 'Kamu akan mendapat peringatan saat tong sampah hampir penuh.',
+        icon: 'https://cdn-icons-png.flaticon.com/512/1165/1165618.png'
+      });
+    } else {
+      document.getElementById('notifBar').classList.add('hidden');
+      alert('Izin notifikasi ditolak. Aktifkan melalui pengaturan browser (ikon gembok di address bar).');
+    }
+  } catch(e) {
+    console.error('Notifikasi error:', e);
+  }
+}
+
+function tutupNotifBar() {
+  document.getElementById('notifBar').classList.add('hidden');
+}
+
+function kirimNotifikasi(judul, pesan) {
+  if (!notifGranted || Notification.permission !== 'granted') return;
+  const now = Date.now();
+  if (now - lastNotifTime < NOTIF_COOLDOWN) return;
+  lastNotifTime = now;
+  try {
+    const notif = new Notification(judul, {
+      body: pesan,
+      icon: 'https://cdn-icons-png.flaticon.com/512/1165/1165618.png',
+      requireInteraction: true
+    });
+    notif.onclick = function() { window.focus(); notif.close(); };
+    setTimeout(() => notif.close(), 15000);
+  } catch(e) {
+    console.error('Gagal kirim notifikasi:', e);
+  }
+}
+
+function cekDanKirimNotifikasi(cap, err, deviceName) {
+  if (!notifGranted) return;
+  const name = deviceName || 'Tong Sampah';
+  if (cap >= 100) {
+    kirimNotifikasi('🔴 Tong Sampah PENUH!', name + ' sudah penuh (100%). Segera kosongkan!');
+  } else if (cap >= NOTIF_CAP_THRESHOLD) {
+    kirimNotifikasi('🟡 Tong Sampah Hampir Penuh', name + ' sudah terisi ' + cap + '%. Segera dijadwalkan untuk dikosongkan.');
+  }
+  if (err && err.toString().includes('ERROR')) {
+    kirimNotifikasi('⚠️ Peringatan Sistem!', name + ': ' + err);
+  }
+}
 
 // ─────────────────────────────────────────
 // HELPERS STORAGE
@@ -703,7 +786,6 @@ function resetChartData() {
   chart.data.labels = [];
   chart.data.datasets[0].data = [];
   chart.update();
-  if(typeof cekDanKirimNotifikasi === 'function') cekDanKirimNotifikasi(cap, err, activeDevice ? activeDevice.name : 'Tong Sampah');
   document.getElementById('chartSub').textContent = 'Menunggu koneksi...';
 
   // reset kartu & switch ke kondisi awal saat ganti device
@@ -869,7 +951,7 @@ function updateUI(sw, lid, cap, err) {
     chart.data.datasets[0].data.shift();
   }
   chart.update();
-  if(typeof cekDanKirimNotifikasi === 'function') cekDanKirimNotifikasi(cap, err, activeDevice ? activeDevice.name : 'Tong Sampah');
+  cekDanKirimNotifikasi(cap, err, activeDevice ? activeDevice.name : 'Tong Sampah');
   document.getElementById('chartSub').textContent = 'Update tiap 3 detik · ' + chart.data.labels.length + ' titik data';
 }
 
@@ -991,89 +1073,6 @@ function showToast(msg, isError = false) {
   t.className = 'toast show' + (isError ? ' error' : '');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
-}
-</script>
-
-<script>
-// ═══════════════════════════════════════════
-// PUSH NOTIFICATION BROWSER
-// ═══════════════════════════════════════════
-let notifGranted = false;
-let lastNotifTime = 0;
-const NOTIF_COOLDOWN = 60000;
-const NOTIF_CAP_THRESHOLD = 80;
-
-function cekStatusNotifikasi() {
-  const bar = document.getElementById('notifBar');
-  if (!('Notification' in window)) {
-    if (bar) bar.classList.add('hidden');
-    return;
-  }
-  if (Notification.permission === 'granted') {
-    notifGranted = true;
-    if (bar) bar.classList.add('hidden');
-  } else if (Notification.permission === 'denied') {
-    notifGranted = false;
-    if (bar) bar.classList.add('hidden');
-  }
-}
-
-async function mintaIzinNotifikasi() {
-  if (!('Notification' in window)) {
-    alert('Browser kamu tidak mendukung notifikasi');
-    return;
-  }
-  try {
-    const permission = await Notification.requestPermission();
-    if (permission === 'granted') {
-      notifGranted = true;
-      document.getElementById('notifBar').classList.add('hidden');
-      new Notification('✅ Notifikasi Aktif!', {
-        body: 'Kamu akan mendapat peringatan saat tong sampah hampir penuh.',
-        icon: 'https://cdn-icons-png.flaticon.com/512/1165/1165618.png'
-      });
-    } else {
-      document.getElementById('notifBar').classList.add('hidden');
-      alert('Izin notifikasi ditolak. Aktifkan melalui pengaturan browser (ikon gembok di address bar).');
-    }
-  } catch(e) {
-    console.error('Notifikasi error:', e);
-  }
-}
-
-function tutupNotifBar() {
-  document.getElementById('notifBar').classList.add('hidden');
-}
-
-function kirimNotifikasi(judul, pesan) {
-  if (!notifGranted || Notification.permission !== 'granted') return;
-  const now = Date.now();
-  if (now - lastNotifTime < NOTIF_COOLDOWN) return;
-  lastNotifTime = now;
-  try {
-    const notif = new Notification(judul, {
-      body: pesan,
-      icon: 'https://cdn-icons-png.flaticon.com/512/1165/1165618.png',
-      requireInteraction: true
-    });
-    notif.onclick = function() { window.focus(); notif.close(); };
-    setTimeout(() => notif.close(), 15000);
-  } catch(e) {
-    console.error('Gagal kirim notifikasi:', e);
-  }
-}
-
-function cekDanKirimNotifikasi(cap, err, deviceName) {
-  if (!notifGranted) return;
-  const name = deviceName || 'Tong Sampah';
-  if (cap >= 100) {
-    kirimNotifikasi('🔴 Tong Sampah PENUH!', name + ' sudah penuh (100%). Segera kosongkan!');
-  } else if (cap >= NOTIF_CAP_THRESHOLD) {
-    kirimNotifikasi('🟡 Tong Sampah Hampir Penuh', name + ' sudah terisi ' + cap + '%. Segera dijadwalkan untuk dikosongkan.');
-  }
-  if (err && err.toString().includes('ERROR')) {
-    kirimNotifikasi('⚠️ Peringatan Sistem!', name + ': ' + err);
-  }
 }
 </script>
 
